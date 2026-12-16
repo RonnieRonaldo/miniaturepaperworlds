@@ -1,0 +1,33 @@
+name: Refresh sitemap dates
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**/*.html'
+      - 'sitemap.xml'
+      - '.github/sitemap.py'
+      - '.github/workflows/sitemap.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: sitemap-dates
+jobs:
+  sitemap:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - run: python3 .github/sitemap.py
+      - name: Save updated sitemap dates
+        run: |
+          git add -- sitemap.xml
+          if ! git diff --cached --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Refresh sitemap dates from page history"
+            git push origin HEAD:main
+          fi
