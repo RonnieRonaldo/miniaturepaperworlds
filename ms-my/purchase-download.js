@@ -17,15 +17,31 @@
   help.textContent = 'Bantuan pembayaran dan muat turun';
   const controls = document.createElement('div'); controls.append(retry,help);
   status.insertAdjacentElement('afterend',controls);
+  // Older versions saved even unpaid checkouts. Offer those for manual recovery only.
+  const completedKey = c.storage + '_completed';
+  let checkoutId = null;
   function remember(id) {
     if (!valid(id)) return;
     transaction = id;
-    try { localStorage.setItem(c.storage,id); } catch (_) {}
+    try { localStorage.setItem(completedKey,id); } catch (_) {}
   }
   const page = new URL(location.href);
   const returned = ['transaction_id','transactionId','_ptxn'].map(k => page.searchParams.get(k)).find(valid);
-  if (returned) remember(returned);
-  else { try { const id=localStorage.getItem(c.storage); if(valid(id)) transaction=id; } catch (_) {} }
+  transaction = returned || null;
+  if (!transaction) {
+    try {
+      const completed = localStorage.getItem(completedKey);
+      const legacy = localStorage.getItem(c.storage);
+      if (valid(completed)) {
+        transaction = completed;
+        paid = true;
+      } else if (valid(legacy)) {
+        transaction = legacy;
+        retry.hidden = false;
+        retry.textContent = 'Sudah bayar? Semak pembelian terdahulu';
+      }
+    } catch (_) {}
+  }
   function fail(text) {
     message(text+' Jika anda sudah membayar, jangan beli sekali lagi. Cuba semakan semula atau hubungi kami dengan resit Paddle.');
     retry.hidden = !valid(transaction);
@@ -51,6 +67,7 @@
           if(data.product!==c.product) { fail('Pembayaran ini adalah untuk projek lain.'); return; }
           let url;try {url=new URL(data.download_url);}catch(_){fail('Pautan muat turun tidak dapat disahkan.');return;}
           if(url.origin!==c.worker || !url.pathname.startsWith('/download/')) {fail('Pautan muat turun tidak dapat disahkan.');return;}
+          remember(id);
           link.href=url.href;area.hidden=false;paid=true;
           message('Pembayaran disahkan. PDF anda sedia untuk dimuat turun.');
           ['transaction_id','transactionId','_ptxn'].forEach(k=>page.searchParams.delete(k));
@@ -78,9 +95,15 @@
         try {
           window.Paddle.Initialize({token:c.token,eventCallback(event){
             const d=event.data||{};const id=d.transaction_id||d.transactionId||d.transaction?.id;
-            if(valid(id)) remember(id);
+            if (event.name === 'checkout.closed') {
+              if (!paid && !checking) message('');
+              return;
+            }
+            if (valid(id)) checkoutId = id;
             if(event.name==='checkout.completed') {
               paid=true;disable();
+              transaction = checkoutId;
+              if (valid(transaction)) remember(transaction);
               if(valid(transaction)) claim();else fail('Pembayaran selesai tetapi rujukan muat turun tidak diterima.');
             }
           }});
@@ -96,10 +119,11 @@
     loading=true;disable();message('Membuka pembayaran selamat dalam bahasa Inggeris…');
     try{
       await loadPaddle();
+      checkoutId = null;
       window.Paddle.Checkout.open({items:[{priceId:c.price,quantity:1}],settings:{locale:'en'}});
       message('Selepas pembayaran disahkan, pautan PDF akan muncul di sini.');
     }catch(_){fail('Pembayaran tidak dapat dibuka. Muat semula halaman untuk mencuba lagi.');}
     finally{loading=false;disable();}
   }));
-  if(transaction)claim();
+  if(returned || paid) claim();
 })();
